@@ -250,6 +250,39 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [swipe, undo]);
 
+  // Keep the screen on while reviewing: a card can sit for a whole track
+  // without a touch. iOS Safari grants a wake lock only from a user gesture,
+  // so it's requested on the first tap/key and again whenever the tab comes
+  // back to the front (the lock is released each time it goes to the back).
+  useEffect(() => {
+    if (!navigator.wakeLock) return;
+    let lock = null;
+    const request = async () => {
+      if (lock || document.visibilityState !== 'visible') return;
+      try {
+        lock = await navigator.wakeLock.request('screen');
+        lock.addEventListener('release', () => {
+          lock = null;
+        });
+      } catch {
+        /* denied (low battery, no gesture yet); the next tap tries again */
+      }
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') request();
+    };
+    window.addEventListener('pointerdown', request);
+    window.addEventListener('keydown', request);
+    document.addEventListener('visibilitychange', onVisible);
+    request();
+    return () => {
+      window.removeEventListener('pointerdown', request);
+      window.removeEventListener('keydown', request);
+      document.removeEventListener('visibilitychange', onVisible);
+      lock?.release();
+    };
+  }, []);
+
 
   if (stage === 'boot') return <div className="app center muted">…</div>;
   if (stage === 'setup' || stage === 'login')
