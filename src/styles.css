@@ -214,3 +214,11 @@ code { font-size: 13px; word-break: break-all; }
   visibility: hidden;
   pointer-events: none;
 }
+
+.debug {
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  opacity: 0.6;
+  margin: 4px 0;
+  word-break: break-all;
+}

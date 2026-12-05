@@ -129,6 +129,19 @@ export default function Player({ track, next, creds }) {
   }, [urls, playing, track.itemId, next?.itemId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const src = urls[track.itemId];
+  // Debug readout: which route the open card is on, and why.
+  const route = !(track.itemId in urls)
+    ? 'clip: fetching…'
+    : src
+      ? 'route: clip'
+      : `route: embed (no clip${why ? ` · ${why}` : ''})`;
+  const nextRoute = next
+    ? !(next.itemId in urls)
+      ? 'next: fetching…'
+      : urls[next.itemId]
+        ? 'next: clip ready'
+        : 'next: embed'
+    : 'next: none';
 
   return (
     <div className="player card">
@@ -183,6 +196,10 @@ export default function Player({ track, next, creds }) {
           {playing ? '⏸ Pause' : '▶ Play 30s'}
         </button>
         <span className="stopwatch">{src ? `${fmt(pos)} / ${fmt(len)}` : ''}</span>
+      </div>
+      <div className="muted small debug">
+        {route} · {playing ? 'playing' : 'paused'} · {nextRoute}
+        {src && why ? ` · ${why}` : ''}
       </div>
       <div className="row player-links">
         <a
