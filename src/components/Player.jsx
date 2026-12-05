@@ -27,6 +27,8 @@ export default function Player({ track, next, creds }) {
   const [playing, setPlaying] = useState(false);
   const [pos, setPos] = useState(0);
   const [len, setLen] = useState(30);
+  // Debug: the last message the embed posted back to us, verbatim.
+  const [fromEmbed, setFromEmbed] = useState('');
   // Set when a swipe already started the next track, so the card switch
   // keeps `playing` on instead of resetting it.
   const startedAhead = useRef(null);
@@ -128,6 +130,17 @@ export default function Player({ track, next, creds }) {
     };
   }, [urls, playing, track.itemId, next?.itemId]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Debug: whatever the embed says to its parent, if anything.
+  useEffect(() => {
+    const onMessage = (e) => {
+      if (e.origin !== EMBED_ORIGIN) return;
+      const text = typeof e.data === 'string' ? e.data : JSON.stringify(e.data);
+      setFromEmbed(`${new Date().toTimeString().slice(0, 8)} ${text}`.slice(0, 300));
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, []);
+
   const src = urls[track.itemId];
   // Debug readout: which route the open card is on, and why.
   const route = !(track.itemId in urls)
@@ -200,6 +213,8 @@ export default function Player({ track, next, creds }) {
       <div className="muted small debug">
         {route} · {playing ? 'playing' : 'paused'} · {nextRoute}
         {src && why ? ` · ${why}` : ''}
+        <br />
+        widget: {fromEmbed || 'nothing received yet'}
       </div>
       <div className="row player-links">
         <a
