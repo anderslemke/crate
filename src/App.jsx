@@ -40,6 +40,7 @@ export default function App() {
   const [undoStack, setUndoStack] = useState([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [wake, setWake] = useState('not requested'); // debug: wake lock status
   const credsRef = useRef(null);
   credsRef.current = creds;
 
@@ -255,17 +256,25 @@ export default function App() {
   // so it's requested on the first tap/key and again whenever the tab comes
   // back to the front (the lock is released each time it goes to the back).
   useEffect(() => {
-    if (!navigator.wakeLock) return;
+    const at = () => new Date().toTimeString().slice(0, 8);
+    if (!navigator.wakeLock) {
+      setWake('unsupported in this browser');
+      return;
+    }
     let lock = null;
-    const request = async () => {
+    const request = async (e) => {
       if (lock || document.visibilityState !== 'visible') return;
+      const via = e?.type || 'mount';
       try {
         lock = await navigator.wakeLock.request('screen');
+        setWake(`held since ${at()} (via ${via})`);
         lock.addEventListener('release', () => {
           lock = null;
+          setWake(`released at ${at()}, visibility ${document.visibilityState}`);
         });
-      } catch {
-        /* denied (low battery, no gesture yet); the next tap tries again */
+      } catch (err) {
+        // Denied (low battery, no gesture yet); the next tap tries again.
+        setWake(`denied at ${at()} via ${via}: ${err?.name || ''} ${err?.message || err}`);
       }
     };
     const onVisible = () => {
@@ -316,6 +325,7 @@ export default function App() {
           {queue[0] && (
             <Player track={queue[0]} next={queue[1]} creds={creds} />
           )}
+          <div className="muted small debug">wake lock: {wake}</div>
           {undoStack.length > 0 && (
             <button className="secondary undo" onClick={undo} disabled={busy}>
               ↩︎ Undo {undoStack[0].dir === 'right' ? 'add' : 'dismiss'}
