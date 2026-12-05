@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { getPreviewUrl } from '../api/tidal.js';
+import { dlog } from '../debug.js';
 
 const fmt = (s) =>
   `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -49,11 +50,17 @@ export default function Player({ track, next, creds }) {
   const start = (t) => {
     const el = audios.current.get(t.itemId);
     if (urls[t.itemId] && el) {
+      dlog('start clip', t.title);
       el.play().then(
         () => setPlaying(true),
-        (e) => setWhy(String(e?.message || e)),
+        (e) => {
+          dlog('clip play rejected', String(e?.message || e));
+          setWhy(String(e?.message || e));
+        },
       );
     } else {
+      const frame = frames.current.get(t.itemId);
+      dlog('start embed', `${t.title} frame=${frame ? 'present' : 'MISSING'}`);
       send(t.itemId, 'play');
       setPlaying(true);
     }
@@ -70,7 +77,10 @@ export default function Player({ track, next, creds }) {
         (e) => {
           if (cancelled) return;
           setUrls((u) => ({ ...u, [t.itemId]: '' }));
-          if (t === track) setWhy(String(e?.message || e));
+          if (t === track) {
+            dlog('clip missing', String(e?.message || e));
+            setWhy(String(e?.message || e));
+          }
         },
       );
     }
@@ -100,6 +110,7 @@ export default function Player({ track, next, creds }) {
   useEffect(() => {
     const toggle = () => {
       if (playing) {
+        dlog('toggle -> pause', track.title);
         stop(track.itemId);
         setPlaying(false);
       } else {
@@ -109,6 +120,7 @@ export default function Player({ track, next, creds }) {
     // Fired by Deck from inside the swipe gesture, before the deck advances.
     const playNext = () => {
       if (!next) return;
+      dlog('play-next', next.title);
       stop(track.itemId);
       startedAhead.current = next.itemId;
       start(next);
@@ -135,6 +147,7 @@ export default function Player({ track, next, creds }) {
     const onMessage = (e) => {
       if (e.origin !== EMBED_ORIGIN) return;
       const text = typeof e.data === 'string' ? e.data : JSON.stringify(e.data);
+      dlog('widget', text.slice(0, 500));
       setFromEmbed(`${new Date().toTimeString().slice(0, 8)} ${text}`.slice(0, 300));
     };
     window.addEventListener('message', onMessage);

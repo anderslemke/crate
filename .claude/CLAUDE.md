@@ -26,6 +26,23 @@ push — no feature branches, no pull requests, no review round. A push to
 `main` is what deploys the app (`.github/workflows/deploy.yml`), so pushing
 is the deliverable; say in one line what went out.
 
+## Debug feed from the phone
+
+While playback/wake-lock debugging is on, the app POSTs one line per event
+(page open with build stamp, swipes, play attempts and which route, wake lock
+status, errors, messages from Tidal's embed) to an unlisted ntfy.sh topic —
+Anders okayed this; see `src/debug.js`. Read it instead of asking for
+screenshots:
+
+```
+curl -s "https://ntfy.sh/crate-80313d68b50e/json?poll=1&since=2h" | jq -r .message
+```
+
+`[xxxx]` in each line is a page-load id; `open` carries the build stamp, so
+you can tell whether the phone runs the latest deploy. ntfy keeps lines for
+12 hours. Remove `src/debug.js`, its `dlog()` calls and this section when the
+debugging is done.
+
 ## Adding tracks to the pool (the main agent job)
 
 Trawl charts/top-lists for candidates, then add them ONLY via the script —

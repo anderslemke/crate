@@ -16,6 +16,7 @@ import TidalLogin from './components/TidalLogin.jsx';
 import PlaylistPicker from './components/PlaylistPicker.jsx';
 import Deck from './components/Deck.jsx';
 import Player from './components/Player.jsx';
+import { dlog } from './debug.js';
 
 // Fetch the next page of the source when this few cards are left loaded.
 const LOW_WATER = 6;
@@ -70,6 +71,22 @@ export default function App() {
   useEffect(() => {
     boot();
   }, [boot]);
+
+  // Debug feed: what kind of page this is, when it goes to the back, errors.
+  useEffect(() => {
+    dlog('open', {
+      build: typeof __BUILD__ === 'string' ? __BUILD__ : '?',
+      standalone: !!navigator.standalone,
+      wakeLock: 'wakeLock' in navigator,
+      ua: navigator.userAgent,
+    });
+    const onVis = () => dlog('visibility', document.visibilityState);
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, []);
+  useEffect(() => {
+    if (err) dlog('error', err);
+  }, [err]);
 
   // Start the queue over from the first page of `source`. Any page fetch that
   // was in flight for an older generation is dropped when it lands.
@@ -173,6 +190,7 @@ export default function App() {
       const sourceId = roles.source;
       const listId = dir === 'right' ? roles.target : roles.dismiss;
       setErr('');
+      dlog('swipe', `${dir} ${item.artist} - ${item.title}`);
       setQueue((q) => q.slice(1));
       setSession((s) =>
         dir === 'right'
@@ -194,6 +212,7 @@ export default function App() {
           await removeFromPlaylist(c, sourceId, item);
         } catch (e) {
           // Revert: card back on top, counters and undo history unwound.
+          dlog('swipe-failed', `${item.title}: ${String(e.message || e)}`);
           setErr(`${item.title}: ${String(e.message || e)}`);
           setQueue((q) => [item, ...q]);
           setSession((s) =>
@@ -211,6 +230,7 @@ export default function App() {
   const undo = useCallback(async () => {
     const last = undoStack[0];
     if (!last || busy) return;
+    dlog('undo', `${last.dir} ${last.item.title}`);
     setBusy(true);
     setErr('');
     const c = credsRef.current;
@@ -259,8 +279,12 @@ export default function App() {
   // pointerdown doesn't, and asking there got a NotAllowedError every time.
   useEffect(() => {
     const at = () => new Date().toTimeString().slice(0, 8);
+    const noteWake = (status) => {
+      setWake(status);
+      dlog('wake', status);
+    };
     if (!navigator.wakeLock) {
-      setWake('unsupported in this browser');
+      noteWake('unsupported in this browser');
       return;
     }
     let lock = null;
@@ -269,14 +293,14 @@ export default function App() {
       const via = e?.type || 'mount';
       try {
         lock = await navigator.wakeLock.request('screen');
-        setWake(`held since ${at()} (via ${via})`);
+        noteWake(`held since ${at()} (via ${via})`);
         lock.addEventListener('release', () => {
           lock = null;
-          setWake(`released at ${at()}, visibility ${document.visibilityState}`);
+          noteWake(`released at ${at()}, visibility ${document.visibilityState}`);
         });
       } catch (err) {
         // Denied (low battery, no gesture yet); the next tap tries again.
-        setWake(`denied at ${at()} via ${via}: ${err?.name || ''} ${err?.message || err}`);
+        noteWake(`denied at ${at()} via ${via}: ${err?.name || ''} ${err?.message || err}`);
       }
     };
     const onVisible = () => {
