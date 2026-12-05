@@ -255,6 +255,8 @@ export default function App() {
   // without a touch. iOS Safari grants a wake lock only from a user gesture,
   // so it's requested on the first tap/key and again whenever the tab comes
   // back to the front (the lock is released each time it goes to the back).
+  // On touch screens only pointerup/click/keydown count as a gesture —
+  // pointerdown doesn't, and asking there got a NotAllowedError every time.
   useEffect(() => {
     const at = () => new Date().toTimeString().slice(0, 8);
     if (!navigator.wakeLock) {
@@ -280,12 +282,14 @@ export default function App() {
     const onVisible = () => {
       if (document.visibilityState === 'visible') request();
     };
-    window.addEventListener('pointerdown', request);
+    window.addEventListener('pointerup', request);
+    window.addEventListener('click', request);
     window.addEventListener('keydown', request);
     document.addEventListener('visibilitychange', onVisible);
     request();
     return () => {
-      window.removeEventListener('pointerdown', request);
+      window.removeEventListener('pointerup', request);
+      window.removeEventListener('click', request);
       window.removeEventListener('keydown', request);
       document.removeEventListener('visibilitychange', onVisible);
       lock?.release();
