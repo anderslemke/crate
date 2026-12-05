@@ -47,6 +47,8 @@ export default function Deck({
     if (dir === 'right' && !canAdd) return;
     setLeaving({ item: top, dir });
     setDrag(null);
+    // Still inside the gesture: let the player start the next track on it.
+    window.dispatchEvent(new Event('crate-play-next'));
     onSwipe(dir);
     setTimeout(() => setLeaving(null), 240);
   };

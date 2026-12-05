@@ -12,19 +12,24 @@ const EMBED_ORIGIN = 'https://embed.tidal.com';
 // progress bar and a transport we control. Fallback: tell Tidal's embed to
 // play, which it does — but only from a press. Firing that command on card
 // open is what made this look broken all day; without a gesture behind it
-// iOS drops it silently. So nothing ever autoplays, by design and not just
-// by preference.
+// iOS drops it silently.
 //
-// The clip url is fetched when the card opens and left loaded but unplayed,
-// so play() on your press runs synchronously inside the gesture.
+// So playback only ever starts inside a gesture. The next card's clip and
+// embed are both in the DOM already, loaded but unplayed, which is what lets
+// a swipe double as the press for the track that's coming: Deck fires
+// `crate-play-next` synchronously from the swipe, and the play command for the
+// next track runs while that gesture is still live.
 export default function Player({ track, next, creds }) {
-  const audioRef = useRef(null);
-  const frames = useRef(new Map());
-  const [src, setSrc] = useState('');
+  const audios = useRef(new Map()); // itemId -> <audio>
+  const frames = useRef(new Map()); // itemId -> <iframe>
+  const [urls, setUrls] = useState({}); // itemId -> clip url ('' = none)
   const [why, setWhy] = useState('');
   const [playing, setPlaying] = useState(false);
   const [pos, setPos] = useState(0);
   const [len, setLen] = useState(30);
+  // Set when a swipe already started the next track, so the card switch
+  // keeps `playing` on instead of resetting it.
+  const startedAhead = useRef(null);
 
   const send = (itemId, commandName) => {
     frames.current
@@ -32,46 +37,79 @@ export default function Player({ track, next, creds }) {
       ?.contentWindow?.postMessage(JSON.stringify({ commandName }), EMBED_ORIGIN);
   };
 
+  const stop = (itemId) => {
+    const el = audios.current.get(itemId);
+    if (el && !el.paused) el.pause();
+    send(itemId, 'pause');
+  };
+
+  // Start `t` from inside a gesture: our clip if we have it, else the embed.
+  const start = (t) => {
+    const el = audios.current.get(t.itemId);
+    if (urls[t.itemId] && el) {
+      el.play().then(
+        () => setPlaying(true),
+        (e) => setWhy(String(e?.message || e)),
+      );
+    } else {
+      send(t.itemId, 'play');
+      setPlaying(true);
+    }
+  };
+
+  // Fetch the clip url for the open card and the one behind it, so both
+  // <audio> elements are preloaded before they're needed.
   useEffect(() => {
     let cancelled = false;
-    setSrc('');
-    setWhy('');
-    setPlaying(false);
-    setPos(0);
-    setLen(30);
-    for (const id of frames.current.keys()) if (id !== track.itemId) send(id, 'pause');
-    getPreviewUrl(creds, track.trackId).then(
-      (url) => !cancelled && setSrc(url),
-      (e) => !cancelled && setWhy(String(e?.message || e)),
-    );
+    for (const t of [track, next]) {
+      if (!t || t.itemId in urls) continue;
+      getPreviewUrl(creds, t.trackId).then(
+        (url) => !cancelled && setUrls((u) => ({ ...u, [t.itemId]: url })),
+        (e) => {
+          if (cancelled) return;
+          setUrls((u) => ({ ...u, [t.itemId]: '' }));
+          if (t === track) setWhy(String(e?.message || e));
+        },
+      );
+    }
     return () => {
       cancelled = true;
     };
-  }, [track.itemId, track.trackId, creds]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [track.itemId, next?.itemId, creds]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Warm the next card's clip so it's ready the moment you swipe.
+  // Card switched: silence everything but the open card, and pick up the
+  // playing state from the swipe that may already have started it.
   useEffect(() => {
-    if (next) getPreviewUrl(creds, next.trackId).catch(() => {});
-  }, [next?.trackId, creds]); // eslint-disable-line react-hooks/exhaustive-deps
+    setWhy('');
+    setPos(0);
+    setLen(30);
+    for (const id of audios.current.keys()) if (id !== track.itemId) stop(id);
+    for (const id of frames.current.keys()) if (id !== track.itemId) stop(id);
+    setPlaying(startedAhead.current === track.itemId);
+    startedAhead.current = null;
+    // Drop urls for cards that are gone.
+    setUrls((u) => {
+      const keep = {};
+      for (const t of [track, next]) if (t && t.itemId in u) keep[t.itemId] = u[t.itemId];
+      return keep;
+    });
+  }, [track.itemId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const toggle = () => {
-      const el = audioRef.current;
-      if (src && el) {
-        if (el.paused) {
-          el.play().then(
-            () => setPlaying(true),
-            (e) => setWhy(String(e?.message || e)),
-          );
-        } else {
-          el.pause();
-          setPlaying(false);
-        }
-        return;
+      if (playing) {
+        stop(track.itemId);
+        setPlaying(false);
+      } else {
+        start(track);
       }
-      // No clip of our own — drive the embed instead. Same 30s preview.
-      send(track.itemId, playing ? 'pause' : 'play');
-      setPlaying((p) => !p);
+    };
+    // Fired by Deck from inside the swipe gesture, before the deck advances.
+    const playNext = () => {
+      if (!next) return;
+      stop(track.itemId);
+      startedAhead.current = next.itemId;
+      start(next);
     };
     const onKey = (e) => {
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
@@ -82,37 +120,48 @@ export default function Player({ track, next, creds }) {
     };
     window.addEventListener('keydown', onKey);
     window.addEventListener('crate-toggle-play', toggle);
+    window.addEventListener('crate-play-next', playNext);
     return () => {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('crate-toggle-play', toggle);
+      window.removeEventListener('crate-play-next', playNext);
     };
-  }, [src, playing, track.itemId]);
+  }, [urls, playing, track.itemId, next?.itemId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const src = urls[track.itemId];
 
   return (
     <div className="player card">
+      <div className="embeds">
+        {[track, next].filter(Boolean).map((t) => (
+          <iframe
+            key={t.itemId}
+            ref={(el) => {
+              if (el) frames.current.set(t.itemId, el);
+              else frames.current.delete(t.itemId);
+            }}
+            className={`embed${t === track ? '' : ' embed-next'}`}
+            title={`Tidal player ${t.title}`}
+            src={`https://embed.tidal.com/tracks/${t.trackId}`}
+            allow="encrypted-media; autoplay"
+          />
+        ))}
+      </div>
       {[track, next].filter(Boolean).map((t) => (
-        <iframe
+        <audio
           key={t.itemId}
           ref={(el) => {
-            if (el) frames.current.set(t.itemId, el);
-            else frames.current.delete(t.itemId);
+            if (el) audios.current.set(t.itemId, el);
+            else audios.current.delete(t.itemId);
           }}
-          className="embed"
-          style={t === track ? undefined : { display: 'none' }}
-          title={`Tidal player ${t.title}`}
-          src={`https://embed.tidal.com/tracks/${t.trackId}`}
-          allow="encrypted-media; autoplay"
+          src={urls[t.itemId] || undefined}
+          preload="auto"
+          playsInline
+          onTimeUpdate={(e) => t === track && setPos(e.currentTarget.currentTime)}
+          onLoadedMetadata={(e) => t === track && setLen(e.currentTarget.duration || 30)}
+          onEnded={() => t === track && setPlaying(false)}
         />
       ))}
-      <audio
-        ref={audioRef}
-        src={src || undefined}
-        preload="auto"
-        playsInline
-        onTimeUpdate={(e) => setPos(e.currentTarget.currentTime)}
-        onLoadedMetadata={(e) => setLen(e.currentTarget.duration || 30)}
-        onEnded={() => setPlaying(false)}
-      />
       {/* Our own progress only means anything on our own clip; on the embed
           route its bar above is the real one. */}
       {src && (
